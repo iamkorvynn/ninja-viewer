@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Ninja — rigged &amp; animated</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { height:100%; overflow:hidden; background:#0b0d13; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; color:#e8eaf2; }
+  #app { position:fixed; inset:0; }
+  canvas { display:block; }
+  .hud { position:fixed; left:0; right:0; top:0; padding:18px 20px; pointer-events:none;
+         background:linear-gradient(180deg, rgba(5,6,10,.55), transparent); }
+  .hud h1 { font-size:22px; letter-spacing:.14em; font-weight:800; }
+  .hud h1 span { color:#e5323e; }
+  .hud p { font-size:13px; color:#9aa3b8; margin-top:4px; }
+  .bar { position:fixed; left:50%; transform:translateX(-50%); bottom:22px; display:flex; gap:8px;
+         flex-wrap:wrap; justify-content:center; padding:0 12px; width:100%; max-width:640px; }
+  button { pointer-events:auto; cursor:pointer; border:1px solid rgba(255,255,255,.16);
+           background:rgba(20,23,33,.82); color:#e8eaf2; font-size:14px; font-weight:600;
+           padding:11px 18px; border-radius:999px; backdrop-filter:blur(8px);
+           transition:background .15s, border-color .15s, transform .1s; }
+  button:active { transform:scale(.96); }
+  button.active { background:#c81f2c; border-color:#ff5560; color:#fff; }
+  button.toggle.on { background:#2a3042; border-color:#8fa2c8; }
+  #status { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%);
+            font-size:14px; color:#9aa3b8; letter-spacing:.08em; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="status">LOADING NINJA…</div>
+<div class="hud">
+  <h1>NIN<span>JA</span></h1>
+  <p>Rigged &amp; animated in Blender · drag to orbit · scroll to zoom</p>
+</div>
+<div class="bar">
+  <button data-anim="Idle" class="active">Idle</button>
+  <button data-anim="Walk">Walk</button>
+  <button data-anim="Attack">Attack</button>
+  <button id="spin" class="toggle on">Auto-rotate</button>
+  <button id="wire" class="toggle">Wireframe</button>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const app = document.getElementById('app');
+const status = document.getElementById('status');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0d13);
+scene.fog = new THREE.Fog(0x0b0d13, 9, 22);
+
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(2.6, 1.7, 4.2);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.95, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 1.2;
+controls.maxDistance = 10;
+controls.maxPolarAngle = Math.PI * 0.55;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 1.4;
+
+// studio lighting
+scene.add(new THREE.HemisphereLight(0xbdd0ff, 0x1a1410, 0.85));
+const key = new THREE.DirectionalLight(0xffffff, 3.2);
+key.position.set(3, 5, 3);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -2.5; key.shadow.camera.right = 2.5;
+key.shadow.camera.top = 3; key.shadow.camera.bottom = -1;
+key.shadow.bias = -0.0004;
+scene.add(key);
+const rim = new THREE.DirectionalLight(0xff8a7a, 1.6);
+rim.position.set(-2.5, 3, -3.5);
+scene.add(rim);
+const fill = new THREE.DirectionalLight(0x8fb4ff, 0.7);
+fill.position.set(-3.5, 1.5, 2.5);
+scene.add(fill);
+
+// ground disc + ring
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(3.2, 64),
+  new THREE.MeshStandardMaterial({ color: 0x141824, roughness: 0.42, metalness: 0.35 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+const ring = new THREE.Mesh(
+  new THREE.RingGeometry(1.55, 1.6, 80),
+  new THREE.MeshBasicMaterial({ color: 0xc81f2c, side: THREE.DoubleSide })
+);
+ring.rotation.x = -Math.PI / 2;
+ring.position.y = 0.002;
+scene.add(ring);
+
+let mixer = null, actions = {}, current = null;
+const clock = new THREE.Clock();
+
+function play(name) {
+  if (!actions[name] || current === name) return;
+  const next = actions[name];
+  next.reset().setEffectiveWeight(1).fadeIn(0.35).play();
+  if (current && actions[current]) actions[current].fadeOut(0.35);
+  current = name;
+  document.querySelectorAll('[data-anim]').forEach(b =>
+    b.classList.toggle('active', b.dataset.anim === name));
+}
+
+new GLTFLoader().load('ninja-rigged.glb', gltf => {
+  const model = gltf.scene;
+  model.traverse(o => {
+    if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; o.frustumCulled = false; }
+  });
+  scene.add(model);
+  mixer = new THREE.AnimationMixer(model);
+  for (const clip of gltf.animations) actions[clip.name] = mixer.clipAction(clip);
+  console.log('animations:', Object.keys(actions));
+  status.remove();
+  play('Idle');
+}, undefined, err => {
+  status.textContent = 'FAILED TO LOAD MODEL';
+  console.error(err);
+});
+
+document.querySelectorAll('[data-anim]').forEach(b =>
+  b.addEventListener('click', () => play(b.dataset.anim)));
+
+const spinBtn = document.getElementById('spin');
+spinBtn.addEventListener('click', () => {
+  controls.autoRotate = !controls.autoRotate;
+  spinBtn.classList.toggle('on', controls.autoRotate);
+});
+renderer.domElement.addEventListener('pointerdown', () => {
+  if (controls.autoRotate) { controls.autoRotate = false; spinBtn.classList.remove('on'); }
+}, { once: true });
+
+let wire = false;
+const wireBtn = document.getElementById('wire');
+wireBtn.addEventListener('click', () => {
+  wire = !wire;
+  wireBtn.classList.toggle('on', wire);
+  scene.traverse(o => { if (o.isMesh && o.material && 'wireframe' in o.material) o.material.wireframe = wire; });
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+renderer.setAnimationLoop(() => {
+  const dt = clock.getDelta();
+  if (mixer) mixer.update(dt);
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
